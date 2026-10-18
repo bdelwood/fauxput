@@ -32,6 +32,7 @@ wayland-client = "0.31"
 wayland-protocols-plasma = { version = "0.3", features = [
     "client",
 ], optional = true }
+wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
 zbus = { version = "6", default-features = false, features = [
     "default-rt",
     "proxy",
@@ -45,6 +46,7 @@ pkg-config = "0.3"
 default = ["kde", "gnome"]
 gnome = ["dep:zbus"]
 kde = ["dep:wayland-protocols-plasma"]
+wlr = ["dep:wayland-protocols-wlr"]
 
 # Override the published `wayland-protocols-plasma` to use my fork that has
 # the KDE plasma-wayland-protocols submodule bumped to a recent revision
@@ -52,3 +54,4 @@ kde = ["dep:wayland-protocols-plasma"]
 wayland-client = { git = "https://github.com/bdelwood/wayland-rs", branch = "feat/plasma-protocols-bump" }
 wayland-protocols = { git = "https://github.com/bdelwood/wayland-rs", branch = "feat/plasma-protocols-bump" }
 wayland-protocols-plasma = { git = "https://github.com/bdelwood/wayland-rs", branch = "feat/plasma-protocols-bump" }
+wayland-protocols-wlr = { git = "https://github.com/bdelwood/wayland-rs", branch = "feat/plasma-protocols-bump" }
