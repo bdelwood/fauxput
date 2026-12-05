@@ -1,8 +1,7 @@
 mod display_config;
 
 use self::display_config::{
-    ApplyPropertyMap, CurrentState, DisplayConfigProxyBlocking, LogicalMonitorConfig, Method,
-    MonitorConfig,
+    ApplyPropertyMap, CurrentState, DisplayConfigProxy, LogicalMonitorConfig, Method, MonitorConfig,
 };
 use crate::Result;
 use crate::compositor::{
@@ -11,7 +10,7 @@ use crate::compositor::{
 };
 
 use std::collections::{HashMap, HashSet};
-use zbus::blocking::Connection;
+use zbus::{Connection, block_on};
 
 impl From<CurrentState> for OutputSnapshot {
     fn from(state: CurrentState) -> Self {
@@ -222,17 +221,12 @@ impl OutputPlan {
             // An absent key resets to SDR, so carry forward the current value.
             let mut monitor_properties: ApplyPropertyMap = HashMap::new();
             if let Some(color_mode) = enable.color_mode {
-                let color_mode = match color_mode {
+                let color_mode: u32 = match color_mode {
                     ColorMode::Sdr => 0,
                     ColorMode::Hdr => 1,
                     ColorMode::SdrNative => 2,
                 };
-                monitor_properties.insert(
-                    "color-mode".to_string(),
-                    zbus::zvariant::Value::U32(color_mode)
-                        .try_to_owned()
-                        .unwrap(),
-                );
+                monitor_properties.insert("color-mode".to_string(), color_mode.into());
             } else if let Some(cm) = monitor.properties.get("color-mode")
                 && let Ok(cm) = cm.try_clone()
             {
@@ -316,58 +310,67 @@ pub(crate) struct GnomeCompositor {
 
 impl GnomeCompositor {
     pub(crate) fn connect() -> Result<Option<Self>> {
-        let conn = Connection::session().map_err(|source| CompositorError::Dbus {
-            context: "gnome: connect session bus",
-            source: Box::new(source),
-        })?;
-        let proxy =
-            DisplayConfigProxyBlocking::new(&conn).map_err(|source| CompositorError::Dbus {
-                context: "gnome: create display config proxy",
-                source: Box::new(source),
-            })?;
-        let state = match proxy.get_current_state() {
-            Ok(state) => state,
-            Err(source)
-                if matches!(
-                    &source,
-                    zbus::Error::MethodError(name, _, _)
-                        if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
-                ) =>
-            {
-                return Ok(None);
-            }
-            Err(source) => {
-                return Err(CompositorError::Dbus {
-                    context: "gnome: get current state",
+        block_on(async {
+            let conn = Connection::session()
+                .await
+                .map_err(|source| CompositorError::Dbus {
+                    context: "gnome: connect session bus",
                     source: Box::new(source),
+                })?;
+            let proxy =
+                DisplayConfigProxy::new(&conn)
+                    .await
+                    .map_err(|source| CompositorError::Dbus {
+                        context: "gnome: create display config proxy",
+                        source: Box::new(source),
+                    })?;
+            let state = match proxy.get_current_state().await {
+                Ok(state) => state,
+                Err(source)
+                    if matches!(
+                        &source,
+                        zbus::Error::MethodError(name, _, _)
+                            if name.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown"
+                    ) =>
+                {
+                    return Ok(None);
                 }
-                .into());
-            }
-        };
-        log::debug!("gnome: GetCurrentState returned {state:#?}");
+                Err(source) => {
+                    return Err(CompositorError::Dbus {
+                        context: "gnome: get current state",
+                        source: Box::new(source),
+                    }
+                    .into());
+                }
+            };
+            log::debug!("gnome: GetCurrentState returned {state:#?}");
 
-        Ok(Some(Self { conn }))
+            Ok(Some(Self { conn }))
+        })
     }
 
-    fn current_state(&self) -> Result<CurrentState> {
-        let proxy = self.proxy()?;
-        proxy
-            .get_current_state()
+    async fn proxy(&self) -> Result<DisplayConfigProxy<'_>> {
+        DisplayConfigProxy::new(&self.conn)
+            .await
             .map_err(|source| CompositorError::Dbus {
-                context: "gnome: get current state",
+                context: "gnome: create display config proxy",
                 source: Box::new(source),
             })
             .map_err(Into::into)
     }
 
-    fn proxy(&self) -> Result<DisplayConfigProxyBlocking<'_>> {
-        let proxy = DisplayConfigProxyBlocking::new(&self.conn).map_err(|source| {
-            CompositorError::Dbus {
-                context: "gnome: create display config proxy",
-                source: Box::new(source),
-            }
-        })?;
-        Ok(proxy)
+    fn current_state(&self) -> Result<CurrentState> {
+        block_on(async {
+            self.proxy()
+                .await?
+                .get_current_state()
+                .await
+                .map_err(|source| CompositorError::Dbus {
+                    context: "gnome: get current state",
+                    source: Box::new(source),
+                })
+                .map_err(Into::into)
+        })
     }
 }
 
@@ -402,13 +405,17 @@ impl CompositorAdapter for GnomeCompositor {
             properties.insert("layout-mode".into(), layout_mode);
         }
 
-        self.proxy()?
-            .apply_monitors_config(state.serial, Method::Temporary, &logical, properties)
-            .map_err(|source| CompositorError::Dbus {
-                context: "gnome: apply monitors config",
-                source: Box::new(source),
-            })?;
-        Ok(())
+        block_on(async {
+            self.proxy()
+                .await?
+                .apply_monitors_config(state.serial, Method::Temporary, &logical, properties)
+                .await
+                .map_err(|source| CompositorError::Dbus {
+                    context: "gnome: apply monitors config",
+                    source: Box::new(source),
+                })
+                .map_err(Into::into)
+        })
     }
 }
 

@@ -14,11 +14,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use zbus::proxy;
-use zbus::zvariant::OwnedValue;
-use zbus::zvariant::Type;
+use zbus::wire::{OwnedVariant, Type};
 
-pub type PropertyMap = HashMap<String, OwnedValue>;
-pub type ApplyPropertyMap = HashMap<String, OwnedValue>;
+pub type PropertyMap = HashMap<String, OwnedVariant>;
+pub type ApplyPropertyMap = HashMap<String, OwnedVariant>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq, Hash)]
 pub(crate) struct MonitorIdentity {
