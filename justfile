@@ -124,14 +124,14 @@ _aur-sync TEMPLATE_DIR AUR_REPO:
         git commit -m "Update to v$VERSION" && \
         git push origin master
 
-# Prepare v5 VKMS sources with the compatibility patches for Linux 7.1 or 7.2.
+# Prepare v5 VKMS sources with the compatibility patches for Linux 7.1, 7.2, or 7.3.
 [group('vkms')]
 [positional-arguments]
 vkms-prepare kernel_series source output:
     #!/usr/bin/env bash
     set -euo pipefail
-    if [[ ! $1 =~ ^7[.][12]$ ]]; then
-        echo 'Kernel series must be 7.1 or 7.2' >&2
+    if [[ ! $1 =~ ^7[.][123]$ ]]; then
+        echo 'Kernel series must be 7.1, 7.2, or 7.3' >&2
         exit 2
     fi
     kernel_series=$1
@@ -182,7 +182,7 @@ vkms-dkms version="":
         exit 2
     fi
     source_version=$(sed -n 's/^PACKAGE_VERSION="\([^"]*\)"$/\1/p' "$source_dir/dkms.conf")
-    case "$source_version" in 0.1|0.2|0.3-7.1|0.3-7.2) ;; *) echo 'Unrecognized DKMS source version' >&2; exit 2 ;; esac
+    case "$source_version" in 0.1|0.2|0.3-7.1|0.3-7.2|0.3-7.3) ;; *) echo 'Unrecognized DKMS source version' >&2; exit 2 ;; esac
     if [[ -n $requested_version && $requested_version != "$source_version" ]]; then
         echo "Requested version does not match $source_dir/dkms.conf" >&2
         exit 2

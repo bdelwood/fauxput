@@ -1,6 +1,6 @@
 # Kernel dependency: vkms-edid-dkms
 
-fauxput writes per-display EDID into `/sys/kernel/config/vkms/<inst>/connectors/0/edid`. That attribute doesn't exist in mainline Linux 7.0.x, 7.1, or 7.2; it's part of Louis Chauvet's [VKMS configfs attributes patch series](https://lore.kernel.org/dri-devel/?q=s%3A%22vkms%3A+Introduce+multiple+configFS%22). Until that lands in upstream, fauxput needs a patched `vkms.ko`. `fauxput` will detect the `edid` attribute and warns when it's missing; with the patched module loaded, requested resolutions take effect.
+fauxput writes per-display EDID into `/sys/kernel/config/vkms/<inst>/connectors/0/edid`. That attribute doesn't exist in mainline Linux 7.0.x, 7.1, 7.2, or 7.3; it's part of Louis Chauvet's [VKMS configfs attributes patch series](https://lore.kernel.org/dri-devel/?q=s%3A%22vkms%3A+Introduce+multiple+configFS%22). Until that lands in upstream, fauxput needs a patched `vkms.ko`. `fauxput` will detect the `edid` attribute and warns when it's missing; with the patched module loaded, requested resolutions take effect.
 
 ## Building the patched module
 
@@ -39,7 +39,7 @@ make KDIR=/lib/modules/$(uname -r)/build
 # produces vkms.ko
 ```
 
-### Linux 7.1 and 7.2
+### Linux 7.1, 7.2, and 7.3
 
 Use Chauvet's v5 series. The helpers below apply the OOT shim and, for 7.1, a compatibility patch for `drm_atomic_state`.
 
@@ -78,6 +78,14 @@ make -C vkms-edid-7.2 KDIR=/lib/modules/$(uname -r)/build
 # produces vkms.ko
 ```
 
+#### Linux 7.3
+
+```bash
+just vkms-prepare 7.3 linux-vkms-v5 vkms-edid-7.3
+make -C vkms-edid-7.3 KDIR=/lib/modules/$(uname -r)/build
+# produces vkms.ko
+```
+
 To build for another installed kernel, set `KDIR=/lib/modules/<kernel-release>/build`.
 
 The companion files:
@@ -100,7 +108,7 @@ The companion files:
 {{#include snippets/dkms.conf}}
 ```
 
-For 7.1/7.2, `just vkms-prepare` adjusts the package version and adds a kernel-version restriction.
+For 7.1/7.2/7.3, `just vkms-prepare` adjusts the package version and adds a kernel-version restriction.
 
 ## Loading the module
 
@@ -124,7 +132,7 @@ Stage under `/usr/src/`, register with DKMS, and DKMS should rebuild the module 
 
 Install `dkms` first.
 
-Set `VKMS_SRC` to your prepared source directory, such as `vkms-edid-7.1` or `vkms-edid-7.2`. `just vkms-dkms` reads the version from `dkms.conf`: `0.1` for 7.0, `0.3-7.1` for 7.1, or `0.3-7.2` for 7.2. Adjust the version in the manual commands accordingly.
+Set `VKMS_SRC` to your prepared source directory (e.g. `vkms-edid-7.3`). `just vkms-dkms` reads the version from `dkms.conf`: `0.1` for 7.0, or `0.3-7.1`, `0.3-7.2`, and `0.3-7.3` for 7.1/7.2/7.3. Adjust the version in the manual commands accordingly.
 
 ```bash
 VKMS_SRC=path/to/vkms-edid-dkms just vkms-dkms
@@ -155,7 +163,7 @@ sudo rm -rf /usr/src/vkms-edid-0.1
 
 Keep your old DKMS sources and a working kernel until you've tested the new module. The helper won't overwrite an existing `/usr/src/vkms-edid-*` directory.
 
-If you keep both 7.1 and 7.2 kernels, install the matching DKMS version explicitly after updates; autoinstall doesn't select between patchsets.
+If you keep multiple kernel series installed, install the matching DKMS version explicitly after updates; autoinstall doesn't select between patchsets.
 
 ## Verifying the patched module is active
 
