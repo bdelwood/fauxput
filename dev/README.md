@@ -11,9 +11,9 @@ Only use disposable hosts for these tests. They change display configuration and
 
 ## Flavors
 
-- `gnome` — Mutter + GDM auto-login + Sunshine (end-to-end streaming)
+- `gnome` - Mutter + GDM auto-login + Sunshine (end-to-end streaming)
 - `kde` - KWin + Plasma
-- `sway` — Sway + waybar + wdisplays
+- `sway` - Sway + waybar + wdisplays
 - `cosmic` - COSMIC desktop
 
 ## Commands

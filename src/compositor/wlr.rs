@@ -19,8 +19,8 @@ use wayland_protocols_wlr::output_management::v1::client::{
 use crate::{
     Result,
     compositor::{
-        CompositorAdapter, CompositorError, FeatureKind, HeadState, OutputMode, OutputPlan,
-        OutputSnapshot, Transform, wayland::WaylandSession,
+        CompositorAdapter, CompositorError, FeatureKind, HeadState, ModeInfo, OutputMode,
+        OutputPlan, OutputSnapshot, Transform, wayland::WaylandSession,
     },
 };
 
@@ -47,32 +47,74 @@ impl WlrCompositor {
         Ok(Some(compositor))
     }
 
+    fn poll_live<T>(
+        &mut self,
+        reason: &'static str,
+        mut ready: impl FnMut(&mut State) -> Option<T>,
+    ) -> Result<T> {
+        self.session.poll_until(reason, APPLY_TIMEOUT, |session| {
+            if !session.state.manager_alive {
+                return Err(CompositorError::CompositorWentAway.into());
+            }
+            Ok(ready(&mut session.state))
+        })
+    }
+
     fn refresh(&mut self) -> Result<u32> {
         self.session.roundtrip("wlr: refresh")?;
-        let serial = self
-            .session
-            .poll_until("wlr output state", APPLY_TIMEOUT, |session| {
-                if !session.state.manager_alive {
-                    return Err(CompositorError::CompositorWentAway.into());
+        self.poll_live("wlr output state", |state| state.serial)
+    }
+
+    fn apply_plan(&mut self, plan: &OutputPlan, strict: bool) -> Result<()> {
+        let plan = plan.for_adapter(self);
+
+        // Hotplug can invalidate the serial between refresh and apply.
+        for attempt in 0..2 {
+            let serial = self.refresh()?;
+            if strict && self.session.state.has_enabled_without_mode() {
+                // TODO: support COSMIC mirroring through its output-management extension:
+                // https://github.com/pop-os/cosmic-protocols/blob/main/unstable/cosmic-output-management-unstable-v1.xml
+                return Err(CompositorError::ApplyRejected {
+                    reason: "enabled output has no current mode; cannot preserve its layout",
                 }
-                Ok(session.state.serial)
-            })?;
-        // Snapshot/restore needs a mode for each enabled output.
-        // TODO: support COSMIC mirroring through its output-management extension:
-        // https://github.com/pop-os/cosmic-protocols/blob/main/unstable/cosmic-output-management-unstable-v1.xml
-        if self.session.state.devices.values().any(|device| {
-            device.enabled
-                && device
-                    .current_mode
-                    .and_then(|id| self.session.state.modes.get(&id))
-                    .is_none()
-        }) {
-            return Err(CompositorError::ApplyRejected {
-                reason: "enabled output has no current mode; cannot preserve its layout",
+                .into());
             }
-            .into());
+            for enable in &plan.enables {
+                if self
+                    .session
+                    .state
+                    .devices
+                    .values()
+                    .any(|d| d.name == enable.name)
+                {
+                    continue;
+                }
+                if strict {
+                    return Err(CompositorError::ApplyRejected {
+                        reason: "requested output is no longer available",
+                    }
+                    .into());
+                }
+                log::warn!(
+                    "wlr restore: output `{}` is no longer available; skipping",
+                    enable.name
+                );
+            }
+            match self.submit(&plan, serial)? {
+                ApplyResult::Applied => return Ok(()),
+                ApplyResult::Failed => {
+                    return Err(CompositorError::ApplyFailed { reason: None }.into());
+                }
+                ApplyResult::Cancelled if attempt == 0 => continue,
+                ApplyResult::Cancelled => {
+                    return Err(CompositorError::ApplyRejected {
+                        reason: "output configuration changed during apply",
+                    }
+                    .into());
+                }
+            }
         }
-        Ok(serial)
+        unreachable!()
     }
 
     fn submit(&mut self, plan: &OutputPlan, serial: u32) -> Result<ApplyResult> {
@@ -82,25 +124,21 @@ impl WlrCompositor {
 
         // wlr requires each head exactly once, including untouched outputs.
         for (id, device) in &self.session.state.devices {
+            let Some(proxy) = &device.proxy else {
+                continue;
+            };
             let head = self.session.state.head(device);
             let target = plan.target_for(&head);
             if !target.enabled {
-                cfg.disable_head(&device.proxy);
+                cfg.disable_head(proxy);
                 continue;
             }
-            let config = cfg.enable_head(&device.proxy, self.session.qhandle(), ());
+            let config = cfg.enable_head(proxy, self.session.qhandle(), ());
             if let Some(mode) = target.mode
                 && (!head.enabled || Some(mode) != head.mode)
             {
-                if let Some((_, data)) = self
-                    .session
-                    .state
-                    .modes
-                    .values()
-                    .find(|(parent, data)| parent == id && data.info == mode)
-                    && let Some(proxy) = &data.proxy
-                {
-                    config.set_mode(proxy);
+                if let Some(mode_proxy) = self.session.state.find_mode(*id, mode) {
+                    config.set_mode(mode_proxy);
                 } else {
                     config.set_custom_mode(mode.width, mode.height, mode.refresh_mhz);
                 }
@@ -118,21 +156,14 @@ impl WlrCompositor {
             if let Some(transform) = target.transform
                 && (!head.enabled || Some(transform) != head.transform)
             {
-                config.set_transform(wl_output::Transform::try_from(transform as u32).unwrap());
+                config.set_transform(to_wl_transform(transform));
             }
         }
 
         self.session.state.pending_configuration = Some(cfg.id());
         self.session.state.apply_result = None;
         cfg.apply();
-        let result = self
-            .session
-            .poll_until("wlr apply", APPLY_TIMEOUT, |session| {
-                if !session.state.manager_alive {
-                    return Err(CompositorError::CompositorWentAway.into());
-                }
-                Ok(session.state.apply_result.take())
-            });
+        let result = self.poll_live("wlr apply", |state| state.apply_result.take());
         cfg.destroy();
         self.session.state.pending_configuration = None;
         result
@@ -163,39 +194,24 @@ impl CompositorAdapter for WlrCompositor {
     }
 
     fn apply(&mut self, plan: &OutputPlan) -> Result<()> {
-        let plan = plan.for_adapter(self);
+        self.apply_plan(plan, true)
+    }
 
-        // Hotplug can invalidate the serial between refresh and apply.
-        for attempt in 0..2 {
-            let serial = self.refresh()?;
-            if plan.enables.iter().any(|enable| {
-                !self
-                    .session
-                    .state
-                    .devices
-                    .values()
-                    .any(|device| device.name == enable.name)
-            }) {
-                return Err(CompositorError::ApplyRejected {
-                    reason: "requested output is no longer available",
-                }
-                .into());
-            }
-            match self.submit(&plan, serial)? {
-                ApplyResult::Applied => return Ok(()),
-                ApplyResult::Failed => {
-                    return Err(CompositorError::ApplyFailed { reason: None }.into());
-                }
-                ApplyResult::Cancelled if attempt == 0 => continue,
-                ApplyResult::Cancelled => {
-                    return Err(CompositorError::ApplyRejected {
-                        reason: "output configuration changed during apply",
-                    }
-                    .into());
-                }
-            }
-        }
-        unreachable!()
+    fn restore(&mut self, plan: &OutputPlan) -> Result<()> {
+        self.apply_plan(plan, false)
+    }
+}
+
+fn to_wl_transform(transform: Transform) -> wl_output::Transform {
+    match transform {
+        Transform::Normal => wl_output::Transform::Normal,
+        Transform::Rot90 => wl_output::Transform::_90,
+        Transform::Rot180 => wl_output::Transform::_180,
+        Transform::Rot270 => wl_output::Transform::_270,
+        Transform::Flipped => wl_output::Transform::Flipped,
+        Transform::FlippedRot90 => wl_output::Transform::Flipped90,
+        Transform::FlippedRot180 => wl_output::Transform::Flipped180,
+        Transform::FlippedRot270 => wl_output::Transform::Flipped270,
     }
 }
 
@@ -212,8 +228,9 @@ struct State {
     apply_result: Option<ApplyResult>,
 }
 
+#[derive(Default)]
 struct Device {
-    proxy: ZwlrOutputHeadV1,
+    proxy: Option<ZwlrOutputHeadV1>,
     name: String,
     enabled: bool,
     current_mode: Option<u32>,
@@ -241,6 +258,45 @@ impl State {
             scale: device.scale,
             transform: device.transform,
             color_mode: None,
+        }
+    }
+
+    fn has_enabled_without_mode(&self) -> bool {
+        self.devices.values().any(|d| {
+            d.enabled
+                && d.current_mode
+                    .is_none_or(|id| !self.modes.contains_key(&id))
+        })
+    }
+
+    fn find_mode_id(&self, device_id: u32, want: ModeInfo) -> Option<u32> {
+        self.modes
+            .iter()
+            .filter(|(_, (parent, data))| {
+                *parent == device_id
+                    && data.info.width == want.width
+                    && data.info.height == want.height
+            })
+            .min_by_key(|(_, (_, data))| data.info.refresh_mhz.abs_diff(want.refresh_mhz))
+            .map(|(id, _)| *id)
+    }
+
+    fn find_mode(&self, device_id: u32, want: ModeInfo) -> Option<&ZwlrOutputModeV1> {
+        let mode_id = self.find_mode_id(device_id, want)?;
+        self.modes.get(&mode_id)?.1.proxy.as_ref()
+    }
+
+    fn remove_device(&mut self, id: u32) {
+        self.devices.shift_remove(&id);
+        self.modes.retain(|_, (parent, _)| *parent != id);
+    }
+
+    fn remove_mode(&mut self, id: u32) {
+        self.modes.shift_remove(&id);
+        for device in self.devices.values_mut() {
+            if device.current_mode == Some(id) {
+                device.current_mode = None;
+            }
         }
     }
 }
@@ -275,7 +331,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
 
 impl Dispatch<ZwlrOutputManagerV1, ()> for State {
     wayland_client::event_created_child!(State, ZwlrOutputManagerV1, [
-        0 => (ZwlrOutputHeadV1, ()),
+        zwlr_output_manager_v1::EVT_HEAD_OPCODE => (ZwlrOutputHeadV1, ()),
     ]);
 
     fn event(
@@ -292,13 +348,8 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for State {
                 state.devices.insert(
                     head.id().protocol_id(),
                     Device {
-                        proxy: head,
-                        name: String::new(),
-                        enabled: false,
-                        current_mode: None,
-                        position: None,
-                        scale: None,
-                        transform: None,
+                        proxy: Some(head),
+                        ..Default::default()
                     },
                 );
             }
@@ -311,7 +362,7 @@ impl Dispatch<ZwlrOutputManagerV1, ()> for State {
 
 impl Dispatch<ZwlrOutputHeadV1, ()> for State {
     wayland_client::event_created_child!(State, ZwlrOutputHeadV1, [
-        3 => (ZwlrOutputModeV1, ()),
+        zwlr_output_head_v1::EVT_MODE_OPCODE => (ZwlrOutputModeV1, ()),
     ]);
 
     fn event(
@@ -326,8 +377,7 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for State {
         let id = proxy.id().protocol_id();
         state.serial = None;
         if matches!(event, Finished) {
-            state.devices.shift_remove(&id);
-            state.modes.retain(|_, (parent, _)| *parent != id);
+            state.remove_device(id);
             if proxy.version() >= 3 {
                 proxy.release();
             }
@@ -354,14 +404,12 @@ impl Dispatch<ZwlrOutputHeadV1, ()> for State {
             CurrentMode { mode } => device.current_mode = Some(mode.id().protocol_id()),
             Position { x, y } => device.position = Some((x, y)),
             Scale { scale } => device.scale = Some(scale),
-            Transform { transform } => {
-                device.transform = match transform {
-                    WEnum::Value(transform) => {
-                        crate::compositor::Transform::try_from(transform as u32).ok()
-                    }
-                    WEnum::Unknown(_) => None,
-                };
-            }
+            Transform {
+                transform: WEnum::Value(t),
+            } => device.transform = crate::compositor::Transform::try_from(t as u32).ok(),
+            Transform {
+                transform: WEnum::Unknown(_),
+            } => device.transform = None,
             _ => {}
         }
     }
@@ -380,12 +428,7 @@ impl Dispatch<ZwlrOutputModeV1, ()> for State {
         let id = proxy.id().protocol_id();
         state.serial = None;
         if matches!(event, Finished) {
-            state.modes.shift_remove(&id);
-            for device in state.devices.values_mut() {
-                if device.current_mode == Some(id) {
-                    device.current_mode = None;
-                }
-            }
+            state.remove_mode(id);
             if proxy.version() >= 3 {
                 proxy.release();
             }
@@ -427,3 +470,70 @@ impl Dispatch<ZwlrOutputConfigurationV1, ()> for State {
 }
 
 wayland_client::delegate_noop!(State: ignore ZwlrOutputConfigurationHeadV1);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info(width: i32, height: i32, refresh_mhz: i32) -> ModeInfo {
+        ModeInfo {
+            width,
+            height,
+            refresh_mhz,
+        }
+    }
+
+    fn mode(width: i32, height: i32, refresh_mhz: i32) -> OutputMode<ZwlrOutputModeV1> {
+        OutputMode {
+            proxy: None,
+            info: info(width, height, refresh_mhz),
+        }
+    }
+
+    #[test]
+    fn connect_returns_none_when_no_wayland_display() {
+        if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            assert!(WlrCompositor::connect().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn find_mode_id_prefers_exact_then_closest_refresh() {
+        let mut state = State::default();
+        state.modes.insert(10, (1, mode(1920, 1080, 59_934)));
+        state.modes.insert(11, (1, mode(1920, 1080, 60_000)));
+        state.modes.insert(12, (2, mode(1920, 1080, 59_940)));
+
+        assert_eq!(state.find_mode_id(1, info(1920, 1080, 60_000)), Some(11));
+        assert_eq!(state.find_mode_id(1, info(1920, 1080, 59_940)), Some(10));
+        assert_eq!(state.find_mode_id(1, info(2560, 1440, 60_000)), None);
+    }
+
+    #[test]
+    fn remove_device_and_mode_update_state() {
+        let mut state = State::default();
+        for (id, name, mode_id) in [(1, "DP-1", 10), (2, "HDMI-A-1", 20)] {
+            state.devices.insert(
+                id,
+                Device {
+                    name: name.into(),
+                    enabled: true,
+                    current_mode: Some(mode_id),
+                    ..Default::default()
+                },
+            );
+        }
+        state.modes.insert(10, (1, mode(1920, 1080, 60_000)));
+        state.modes.insert(20, (2, mode(2560, 1440, 60_000)));
+
+        assert!(!state.has_enabled_without_mode());
+
+        state.remove_mode(10);
+        assert_eq!(state.devices[&1].current_mode, None);
+        assert!(state.has_enabled_without_mode());
+
+        state.remove_device(1);
+        assert!(!state.has_enabled_without_mode());
+        assert_eq!(state.modes.keys().copied().collect::<Vec<_>>(), [20]);
+    }
+}

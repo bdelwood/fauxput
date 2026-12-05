@@ -32,14 +32,14 @@ repos:
         types: [rust]
       - id: cargo-clippy
         name: cargo clippy
-        entry: cargo clippy --all-targets -- -D warnings
+        entry: cargo clippy --all-targets --all-features -- -D warnings
         language: system
         pass_filenames: false
         types: [rust]
         stages: [pre-push, manual]
       - id: cargo-test
         name: cargo test --release
-        entry: cargo test --release
+        entry: cargo test --release --all-features
         language: system
         pass_filenames: false
         stages: [manual]

@@ -70,6 +70,8 @@ sudo setcap cap_dac_override+ep path/to/binary/fauxput
 yay -S fauxput
 ```
 
+The AUR packages build with default features (`kde`, `gnome`). For wlr compositors, build from source with `--features wlr`.
+
 
 ## Quickstart
 

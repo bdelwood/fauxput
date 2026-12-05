@@ -283,15 +283,9 @@ impl OutputPlan {
             .collect()
     }
 
-    /// Warn and omit settings the adapter cannot apply.
+    /// Omit settings the adapter cannot apply.
     pub(crate) fn for_adapter(&self, adapter: &dyn CompositorAdapter) -> Self {
         let unsupported = self.unsupported_by(adapter);
-        for kind in &unsupported {
-            log::warn!(
-                "compositor `{}` does not support `{kind}`. Ignoring.",
-                adapter.name()
-            );
-        }
         let mut plan = self.clone();
         plan.features
             .retain(|feature| !unsupported.contains(&FeatureKind::from(feature)));

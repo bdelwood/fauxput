@@ -32,7 +32,7 @@ vm-up flavor="gnome":
     @just vm-vkms-install {{ flavor }}
     incus restart fauxput-test-{{ flavor }}
     @just _wait-agent {{ flavor }}
-    @just _wait-de-{{ flavor }}
+    @just _wait-de {{ flavor }}
     @just vm-install {{ flavor }}
     @just vm-snapshot {{ flavor }}
 
@@ -62,9 +62,8 @@ vm-shell flavor="gnome":
 vm-vkms-install flavor="gnome":
     incus exec fauxput-test-{{ flavor }} -- dnf install -y dkms gcc grubby kernel-devel kernel-modules kernel-modules-extra
     incus exec fauxput-test-{{ flavor }} -- bash -euc '\
-        kernelver=$(uname -r); \
         source /mnt/vkms-src/dkms.conf; \
-        source_dir="/usr/src/$PACKAGE_NAME-$PACKAGE_VERSION"; \
+        source_dir="/usr/src/${PACKAGE_NAME:?}-${PACKAGE_VERSION:?}"; \
         test ! -e "$source_dir"; \
         cp -a /mnt/vkms-src "$source_dir"; \
         dkms add -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION"; \
@@ -78,15 +77,18 @@ vm-vkms-rebuild flavor="gnome":
     incus exec fauxput-test-{{ flavor }} -- bash -euc '\
         kernelver=$(uname -r); \
         source /mnt/vkms-src/dkms.conf; \
+        source_dir="/usr/src/${PACKAGE_NAME:?}-${PACKAGE_VERSION:?}"; \
         if [[ -n "$(dkms status -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION")" ]]; then \
             dkms remove -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION" --all; \
         fi; \
-        cp -aT /mnt/vkms-src "/usr/src/$PACKAGE_NAME-$PACKAGE_VERSION"; \
+        rm -rf "$source_dir"; \
+        cp -aT /mnt/vkms-src "$source_dir"; \
         dkms add -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION"; \
-        dkms install -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION" -k "$kernelver"'
+        dkms install -m "$PACKAGE_NAME" -v "$PACKAGE_VERSION" -k "$kernelver"; \
+        dracut -f --kver "$kernelver"'
     incus restart fauxput-test-{{ flavor }}
     @just _wait-agent {{ flavor }}
-    @just _wait-de-{{ flavor }}
+    @just _wait-de {{ flavor }}
 
 # Tear down the VM.
 vm-down flavor="gnome":
@@ -98,21 +100,15 @@ _wait-agent flavor:
     timeout 180 bash -c 'until incus exec fauxput-test-{{ flavor }} -- true 2>/dev/null; do sleep 2; done'
 
 [private]
-_wait-de-gnome:
-    @echo "==> waiting for GNOME session"
-    until incus exec fauxput-test-gnome -- pgrep -u test -x gnome-shell >/dev/null 2>&1; do sleep 5; done
-
-[private]
-_wait-de-kde:
-    @echo "==> waiting for Plasma session"
-    until incus exec fauxput-test-kde -- pgrep -u test -x plasmashell >/dev/null 2>&1; do sleep 5; done
-
-[private]
-_wait-de-sway:
-    @echo "==> waiting for sway session"
-    until incus exec fauxput-test-sway -- pgrep -u test -x sway >/dev/null 2>&1; do sleep 5; done
-
-[private]
-_wait-de-cosmic:
-    @echo "==> waiting for COSMIC session"
-    until incus exec fauxput-test-cosmic -- pgrep -u test -x cosmic-comp >/dev/null 2>&1; do sleep 5; done
+_wait-de flavor:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case '{{ flavor }}' in
+        gnome)  proc=gnome-shell ;;
+        kde)    proc=plasmashell ;;
+        sway)   proc=sway ;;
+        cosmic) proc=cosmic-comp ;;
+        *) echo "Unknown flavor: {{ flavor }}" >&2; exit 2 ;;
+    esac
+    echo "==> waiting for {{ flavor }} session ($proc)"
+    timeout 180 bash -c "until incus exec fauxput-test-{{ flavor }} -- pgrep -u test -x $proc >/dev/null 2>&1; do sleep 5; done"
