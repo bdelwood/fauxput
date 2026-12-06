@@ -34,12 +34,12 @@ prepare() {
 build() {
   cd "$srcdir/$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
-  cargo build --frozen --release --bin fauxput
+  cargo build --frozen --release --features wlr --bin fauxput
 }
 
 check() {
   cd "$srcdir/$pkgname-$pkgver"
-  cargo test --frozen --release --workspace
+  cargo test --frozen --release --features wlr --workspace
 }
 
 package() {

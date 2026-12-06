@@ -70,7 +70,7 @@ sudo setcap cap_dac_override+ep path/to/binary/fauxput
 yay -S fauxput
 ```
 
-The AUR packages build with default features (`kde`, `gnome`). For wlr compositors, build from source with `--features wlr`.
+Both `fauxput` and `fauxput-bin` include KDE, GNOME, and wlr support.
 
 
 ## Quickstart
@@ -133,7 +133,7 @@ Scale is a multiplier, e.g. `1.25` means 125%. Omit it to use the compositor's s
 | COSMIC | Epoch $\geq$ 1.0 | Experimental; [hotplug issues](docs/src/troubleshooting.md#cosmic-crashes-or-freezes-when-changing-displays) | no compositor support |
 | Other wlr-compatible compositors | `zwlr_output_manager_v1` version $\geq$ 1 | Experimental | no compositor support |
 
-wlr support requires building with `--features wlr`. HDR, primary-output selection (`--primary`), and mirrored layouts are not supported when using wlr.
+HDR, primary-output selection (`--primary`), and mirrored layouts are not supported when using wlr.
 
 Sunshine $\geq$ 2026.4 portal capture also requires a ScreenCast portal backend for your compositor.
 

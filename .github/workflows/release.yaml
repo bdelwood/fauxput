@@ -42,6 +42,7 @@ jobs:
         with:
           bin: fauxput
           target: ${{ matrix.target }}
+          features: wlr
           archive: $bin-$tag-$target
           tar: unix
           checksum: sha256
