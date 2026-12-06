@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-06
+
+### Bug Fixes
+- Harden adapter restore, mode matching, and tooling [`4d63767`](https://github.com/bdelwood/fauxput/commit/4d637670d7d62917b988e69a394787a01c65ee2a) by @bdelwood
+
+### CI
+- Builds should have wlr enabled [`66ec0d7`](https://github.com/bdelwood/fauxput/commit/66ec0d7a0bbd7fc1668d549bdd702cc78a0cf0f8) by @bdelwood
+
+### Documentation
+- Readme updates [`16ebfbc`](https://github.com/bdelwood/fauxput/commit/16ebfbc2f9b30ed9d86274f0e237d693f9af5129) by @bdelwood
+
+### Features
+- Add wlr output management [`5dca9e2`](https://github.com/bdelwood/fauxput/commit/5dca9e2a7c2ec9570fc7c7c3e46d46b6974a68ee) by @bdelwood
+
+### Miscellaneous
+- Upgrade zbus to v6 [`bacfb72`](https://github.com/bdelwood/fauxput/commit/bacfb72830bb70c955f86236b864db720cb84fd7) by @bdelwood
+- Support VKMS builds on Linux 7.3 [`872897d`](https://github.com/bdelwood/fauxput/commit/872897dae3b99037da1b48825a4fe6850be509e6) by @bdelwood
+
+### Refactor
+- Share compositor plan handling [`338b88d`](https://github.com/bdelwood/fauxput/commit/338b88d427bd3f4b33b7192c30774d51daed74b5) by @bdelwood
+
+### Tests
+- Expand compositor VM coverage [`6f752ed`](https://github.com/bdelwood/fauxput/commit/6f752ed6cb91cf5a7a102332603787ffc9e2c46e) by @bdelwood
+
 ## [0.8.0] - 2026-11-10
 
 ### Documentation
